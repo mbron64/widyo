@@ -266,6 +266,69 @@
     body.light-mode #help-hint { color: #bbb; }
   }
 
+  /* ── Touch long-press menu (touch input only) ──────────────── */
+  .touch-menu {
+    position: fixed;
+    z-index: 30;
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 12px;
+    background: rgba(20, 20, 20, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 10px;
+    font-family: monospace;
+    font-size: 14px;
+    color: rgba(255, 255, 255, 0.7);
+    -webkit-touch-callout: none;
+    touch-action: manipulation;
+  }
+  .touch-menu.open { display: flex; }
+  .touch-menu .tm-row { display: flex; align-items: center; gap: 8px; }
+  .touch-menu .tm-label { width: 42px; font-size: 12px; color: rgba(255, 255, 255, 0.4); }
+  .touch-menu button {
+    font-family: inherit;
+    font-size: 14px;
+    color: inherit;
+    background: rgba(255, 255, 255, 0.1);
+    border: 0;
+    border-radius: 6px;
+    padding: 10px 14px;
+    min-height: 44px;
+    cursor: pointer;
+  }
+  .touch-menu button.tm-delete { color: #ff6b6b; }
+  .touch-menu .tm-swatch {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+  }
+  .touch-menu .tm-swatch.tm-none {
+    background: transparent;
+    position: relative;
+    overflow: hidden;
+  }
+  .touch-menu .tm-swatch.tm-none::after {
+    content: '';
+    position: absolute;
+    left: 50%; top: -2px;
+    width: 1px; height: 36px;
+    background: rgba(255, 255, 255, 0.5);
+    transform: rotate(45deg);
+  }
+  body.light-mode .touch-menu {
+    background: rgba(255, 255, 255, 0.97);
+    border-color: rgba(0, 0, 0, 0.15);
+    color: rgba(0, 0, 0, 0.7);
+  }
+  body.light-mode .touch-menu .tm-label { color: rgba(0, 0, 0, 0.4); }
+  body.light-mode .touch-menu button { background: rgba(0, 0, 0, 0.07); }
+  body.light-mode .touch-menu .tm-swatch { border-color: rgba(0, 0, 0, 0.3); }
+  body.light-mode .touch-menu .tm-swatch.tm-none::after { background: rgba(0, 0, 0, 0.5); }
+
   /* ── Light mode overrides ─────────────────────────────────── */
   body.light-mode { background: #fff; }
   body.light-mode .text-block { color: #000; caret-color: #000; }
@@ -3089,6 +3152,339 @@ document.body.addEventListener('drop', function (e) {
   };
   reader.readAsText(file);
 });
+
+// ── Touch long-press menu (delete / color / fill) ────────────────
+// Touch input only: mouse and pen behavior is unchanged.
+(function () {
+  var LONG_PRESS_MS = 500;
+  var MOVE_TOLERANCE = 10;
+  var COLORS = ['#ff4d4d', '#ff9f1a', '#ffd633', '#4cd964', '#4da6ff', '#b366ff', '#ff66b3'];
+
+  var menu = document.createElement('div');
+  menu.className = 'touch-menu';
+  document.body.appendChild(menu);
+
+  var pressTimer = null;
+  var pressId = null;
+  var pressStart = null;
+  var pressTarget = null;
+  var blockingMove = false;
+  var firedAt = 0;
+
+  function swatch(color, prop) {
+    var b = document.createElement('button');
+    b.className = 'tm-swatch';
+    b.dataset.prop = prop;
+    b.dataset.color = color || '';
+    if (color) b.style.background = color;
+    else b.style.background = (prop === 'fill') ? 'transparent' : (document.body.classList.contains('light-mode') ? '#000' : '#fff');
+    if (prop === 'fill' && !color) b.classList.add('tm-none');
+    return b;
+  }
+
+  function buildMenu(isText) {
+    menu.innerHTML = '';
+    var top = document.createElement('div');
+    top.className = 'tm-row';
+    var del = document.createElement('button');
+    del.className = 'tm-delete';
+    del.dataset.action = 'delete';
+    del.textContent = 'delete';
+    var done = document.createElement('button');
+    done.dataset.action = 'done';
+    done.textContent = 'done';
+    top.appendChild(del);
+    top.appendChild(done);
+    menu.appendChild(top);
+
+    var colorRow = document.createElement('div');
+    colorRow.className = 'tm-row';
+    colorRow.style.flexWrap = 'wrap';
+    var cl = document.createElement('span');
+    cl.className = 'tm-label';
+    cl.textContent = isText ? 'color' : 'stroke';
+    colorRow.appendChild(cl);
+    var prop = isText ? 'color' : 'stroke';
+    colorRow.appendChild(swatch(null, prop));
+    COLORS.forEach(function (c) { colorRow.appendChild(swatch(c, prop)); });
+    menu.appendChild(colorRow);
+
+    if (!isText) {
+      var fillRow = document.createElement('div');
+      fillRow.className = 'tm-row';
+      fillRow.style.flexWrap = 'wrap';
+      var fl = document.createElement('span');
+      fl.className = 'tm-label';
+      fl.textContent = 'fill';
+      fillRow.appendChild(fl);
+      fillRow.appendChild(swatch(null, 'fill'));
+      COLORS.forEach(function (c) { fillRow.appendChild(swatch(c, 'fill')); });
+      menu.appendChild(fillRow);
+    }
+  }
+
+  function placeMenu() {
+    var anchor = selectionBox || null;
+    var el = selectedStroke || selectedTextBlock;
+    var r = anchor ? anchor.getBoundingClientRect() : (el ? el.getBoundingClientRect() : null);
+    if (!r) return;
+    var mw = menu.offsetWidth, mh = menu.offsetHeight;
+    var gap = 14;
+    var x = r.left + r.width / 2 - mw / 2;
+    var y = r.top - mh - gap;
+    if (y < 8) y = r.bottom + gap;
+    if (y + mh > window.innerHeight - 8) y = Math.max(8, window.innerHeight - mh - 8);
+    x = Math.max(8, Math.min(x, window.innerWidth - mw - 8));
+    menu.style.left = x + 'px';
+    menu.style.top = y + 'px';
+  }
+
+  function showMenu() {
+    buildMenu(!!selectedTextBlock);
+    menu.classList.add('open');
+    placeMenu();
+  }
+
+  function hideMenu() {
+    menu.classList.remove('open');
+  }
+
+  function stopBlockingMove() {
+    if (!blockingMove) return;
+    blockingMove = false;
+    document.removeEventListener('pointermove', blockMove, true);
+  }
+  function blockMove(e) {
+    e.stopPropagation();
+    e.preventDefault();
+  }
+
+  function cancelPress() {
+    clearTimeout(pressTimer);
+    pressTimer = null;
+    pressId = null;
+    pressTarget = null;
+  }
+
+  function fireLongPress() {
+    pressTimer = null;
+    if (suppressTouch) return;
+    var t = pressTarget;
+    if (!t) return;
+    var block = t.closest && t.closest('.text-block');
+    if (block) {
+      if (document.activeElement === block) return;
+      selectTextBlock(block);
+    } else if (t.tagName === 'path' && t.parentNode) {
+      var vis = t.parentNode.querySelector('path.visible');
+      if (!vis) return;
+      selectStroke(vis);
+    } else {
+      return;
+    }
+    firedAt = Date.now();
+    // Stop the finger from drawing/dragging after the press fires.
+    blockingMove = true;
+    document.addEventListener('pointermove', blockMove, true);
+    if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) {} }
+    showMenu();
+  }
+
+  // ── Two-finger pinch zoom + pan ──────────────────────────────────
+  // While two or more fingers are down, the page never sees those
+  // pointer events, so nothing is drawn; the canvas zooms/pans instead.
+  var touches = {};
+  var gesture = null;
+  var gestureIds = [];
+  var suppressTouch = false;
+
+  function touchCount() { return Object.keys(touches).length; }
+
+  function gestureMetrics() {
+    var a = touches[gestureIds[0]], b = touches[gestureIds[1]];
+    if (!a || !b) return null;
+    return {
+      cx: (a.x + b.x) / 2,
+      cy: (a.y + b.y) / 2,
+      dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))
+    };
+  }
+
+  function startGesture() {
+    cancelPress();
+    hideMenu();
+    // Throw away any stroke the first finger had started.
+    if (currentGroup) {
+      removeStrokeFromDOM(currentGroup);
+      currentGroup = null;
+      currentPath = null;
+      currentHitPath = null;
+      updateHint();
+    }
+    points = [];
+    isDragging = true;
+    gestureIds = Object.keys(touches).slice(0, 2).map(Number);
+    gesture = gestureMetrics();
+    canvasEl.classList.add('no-transition');
+  }
+
+  function endGesture() {
+    gesture = null;
+    gestureIds = [];
+    canvasEl.classList.remove('no-transition');
+  }
+
+  document.addEventListener('pointerdown', function (e) {
+    if (e.pointerType !== 'touch') return;
+    if (menu.contains(e.target)) return;
+    if (helpPanel.classList.contains('open') && helpPanel.contains(e.target)) return;
+
+    touches[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (touchCount() >= 2 || suppressTouch) {
+      suppressTouch = true;
+      e.stopPropagation();
+      e.preventDefault();
+      if (!gesture && touchCount() >= 2) startGesture();
+    }
+  }, true);
+
+  document.addEventListener('pointermove', function (e) {
+    if (e.pointerType !== 'touch') return;
+    if (touches[e.pointerId]) touches[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (!suppressTouch) return;
+
+    e.stopPropagation();
+    e.preventDefault();
+    if (!gesture || gestureIds.indexOf(e.pointerId) === -1) return;
+
+    var m = gestureMetrics();
+    if (!m) return;
+    var newZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * (m.dist / gesture.dist)));
+    panX = m.cx - (gesture.cx - panX) * (newZoom / zoom);
+    panY = m.cy - (gesture.cy - panY) * (newZoom / zoom);
+    zoom = newZoom;
+    gesture = m;
+    applyViewport();
+    repositionBoxes();
+  }, true);
+
+  function releaseTouch(e) {
+    if (e.pointerType !== 'touch') return;
+    delete touches[e.pointerId];
+    if (gesture && gestureIds.indexOf(e.pointerId) !== -1) endGesture();
+    if (touchCount() === 0) {
+      suppressTouch = false;
+      endGesture();
+    }
+  }
+  document.addEventListener('pointerup', releaseTouch, true);
+  document.addEventListener('pointercancel', releaseTouch, true);
+
+  // Stop Safari from also pinch-zooming the whole page.
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (name) {
+    document.addEventListener(name, function (e) { e.preventDefault(); }, { passive: false });
+  });
+
+  document.addEventListener('pointerdown', function (e) {
+    if (e.pointerType !== 'touch') return;
+    if (suppressTouch) return;
+    if (menu.contains(e.target)) return;
+
+    if (menu.classList.contains('open')) hideMenu();
+
+    if (pressTimer && e.pointerId !== pressId) { cancelPress(); return; }
+    if (e.target.classList && e.target.classList.contains('selection-handle')) return;
+    if (dKeyDrawing || eKeyWriting) return;
+
+    var t = e.target;
+    var onBlock = t.closest && t.closest('.text-block');
+    var onStroke = t.tagName === 'path' && t.closest && t.closest('.drawing-layer');
+    if (!onBlock && !onStroke) return;
+
+    pressId = e.pointerId;
+    pressStart = { x: e.clientX, y: e.clientY };
+    pressTarget = t;
+    pressTimer = setTimeout(fireLongPress, LONG_PRESS_MS);
+  }, true);
+
+  document.addEventListener('pointermove', function (e) {
+    if (!pressTimer || e.pointerId !== pressId) return;
+    if (Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) > MOVE_TOLERANCE) cancelPress();
+  }, true);
+
+  function endPress(e) {
+    if (e.pointerType !== 'touch') return;
+    cancelPress();
+    // Let the app's own pointerup handlers run first, then re-enable moves.
+    setTimeout(stopBlockingMove, 0);
+  }
+  document.addEventListener('pointerup', endPress, true);
+  document.addEventListener('pointercancel', endPress, true);
+
+  // Suppress the OS long-press menu when our menu is what we want.
+  document.addEventListener('contextmenu', function (e) {
+    if (pressTimer || Date.now() - firedAt < 1000) e.preventDefault();
+  }, true);
+
+  menu.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+
+  menu.addEventListener('click', function (e) {
+    var btn = e.target.closest('button');
+    if (!btn) return;
+    e.stopPropagation();
+
+    if (btn.dataset.action === 'done') {
+      hideMenu();
+      return;
+    }
+
+    if (btn.dataset.action === 'delete') {
+      if (selectedTextBlock) {
+        redoStack.length = 0;
+        undoStack.push({ type: 'delete-text', el: selectedTextBlock });
+        selectedTextBlock.remove();
+      } else if (selectedStroke) {
+        var group = selectedStroke.closest('g');
+        if (group) {
+          removeStrokeFromDOM(group);
+          redoStack.length = 0;
+          undoStack.push({ type: 'delete-stroke', el: group });
+        } else {
+          selectedStroke.remove();
+        }
+      }
+      deselectStroke();
+      updateHint();
+      hideMenu();
+      return;
+    }
+
+    var prop = btn.dataset.prop;
+    if (!prop) return;
+    var color = btn.dataset.color || '';
+
+    if (selectedStroke && (prop === 'stroke' || prop === 'fill')) {
+      var prev = selectedStroke.style[prop] || '';
+      selectedStroke.style[prop] = color || (prop === 'fill' ? 'none' : '');
+      if (prop === 'fill') syncHitTargetPointerEvents(selectedStroke);
+      redoStack.length = 0;
+      undoStack.push({ type: 'color-change', el: selectedStroke, prop: prop, prevValue: prev });
+    } else if (selectedTextBlock && prop === 'color') {
+      var prevHTML = selectedTextBlock.innerHTML;
+      selectedTextBlock.style.color = color;
+      selectedTextBlock.querySelectorAll('[style]').forEach(function (child) {
+        child.style.color = '';
+        if (!child.getAttribute('style')) child.removeAttribute('style');
+      });
+      redoStack.length = 0;
+      undoStack.push({ type: 'text-edit', el: selectedTextBlock, html: prevHTML });
+    }
+  });
+
+  window.addEventListener('resize', function () {
+    if (menu.classList.contains('open')) placeMenu();
+  });
+})();
 </script>
 </body>
 </html>
