@@ -331,6 +331,9 @@
     cursor: pointer;
   }
   .touch-menu button.tm-delete { color: #ff6b6b; }
+  .touch-menu button.tm-small { font-size: 13px; padding: 8px 10px; min-height: 36px; }
+  .touch-menu .tm-cols { display: flex; gap: 16px; align-items: flex-start; }
+  .touch-menu { max-height: calc(100vh - 16px); overflow-y: auto; touch-action: pan-y; }
   .touch-menu .tm-swatch {
     flex: 0 1 32px;
     width: auto;
@@ -3226,12 +3229,37 @@ document.body.addEventListener('drop', function (e) {
     del.className = 'tm-delete';
     del.dataset.action = 'delete';
     del.textContent = 'delete';
+    var dup = document.createElement('button');
+    dup.dataset.action = 'duplicate';
+    dup.textContent = 'duplicate';
     var done = document.createElement('button');
     done.dataset.action = 'done';
     done.textContent = 'done';
     top.appendChild(del);
+    top.appendChild(dup);
     top.appendChild(done);
     menu.appendChild(top);
+
+    // A labelled group of small action buttons: items = [[text, action], ...]
+    function actionGroup(label, items) {
+      var sec = document.createElement('div');
+      sec.className = 'tm-section';
+      var l = document.createElement('div');
+      l.className = 'tm-label';
+      l.textContent = label;
+      sec.appendChild(l);
+      var row = document.createElement('div');
+      row.className = 'tm-row';
+      items.forEach(function (it) {
+        var b = document.createElement('button');
+        b.className = 'tm-small';
+        b.dataset.action = it[1];
+        b.textContent = it[0];
+        row.appendChild(b);
+      });
+      sec.appendChild(row);
+      return sec;
+    }
 
     function section(label, prop) {
       var sec = document.createElement('div');
@@ -3254,6 +3282,16 @@ document.body.addEventListener('drop', function (e) {
       section('stroke', 'stroke');
       section('fill', 'fill');
     }
+
+    menu.appendChild(actionGroup('layer', [
+      ['back', 'layer-back'], ['down', 'layer-down'], ['up', 'layer-up'], ['front', 'layer-front']
+    ]));
+
+    var bottom = document.createElement('div');
+    bottom.className = 'tm-cols';
+    if (!isText) bottom.appendChild(actionGroup('line', [['thin', 'thinner'], ['thick', 'thicker']]));
+    bottom.appendChild(actionGroup('history', [['undo', 'undo'], ['redo', 'redo']]));
+    menu.appendChild(bottom);
   }
 
   function placeMenu() {
@@ -3271,6 +3309,24 @@ document.body.addEventListener('drop', function (e) {
     x = Math.max(8, Math.min(x, window.innerWidth - mw - 8));
     menu.style.left = x + 'px';
     menu.style.top = y + 'px';
+  }
+
+  function pressKey(opts) {
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: opts.key,
+      metaKey: !!opts.metaKey,
+      shiftKey: !!opts.shiftKey,
+      bubbles: true,
+      cancelable: true
+    }));
+  }
+
+  // After an action the selection may have changed (duplicate selects the
+  // copy, undo may clear the selection), so rebuild or close the menu.
+  function afterAction() {
+    repositionBoxes();
+    if (selectedStroke || selectedTextBlock) showMenu();
+    else hideMenu();
   }
 
   function showMenu() {
@@ -3475,6 +3531,40 @@ document.body.addEventListener('drop', function (e) {
 
     if (btn.dataset.action === 'done') {
       hideMenu();
+      return;
+    }
+
+    // The rest reuse the desktop keyboard shortcuts, so behavior and undo
+    // history are exactly the same as on desktop.
+    var KEY_ACTIONS = {
+      'layer-back':  { key: 'ArrowDown', metaKey: true, shiftKey: true },
+      'layer-down':  { key: 'ArrowDown', metaKey: true },
+      'layer-up':    { key: 'ArrowUp', metaKey: true },
+      'layer-front': { key: 'ArrowUp', metaKey: true, shiftKey: true },
+      'thicker':     { key: 'b', metaKey: true },
+      'thinner':     { key: 'B', metaKey: true, shiftKey: true },
+      'undo':        { key: 'z', metaKey: true },
+      'redo':        { key: 'Z', metaKey: true, shiftKey: true }
+    };
+    var act = btn.dataset.action;
+    if (KEY_ACTIONS[act]) {
+      pressKey(KEY_ACTIONS[act]);
+      afterAction();
+      return;
+    }
+
+    if (act === 'duplicate') {
+      // Copy + paste via the shortcuts, without clobbering the user's
+      // clipboard or flashing two toasts.
+      var savedClipboard = clipboard;
+      var realToast = showToast;
+      showToast = function () {};
+      pressKey({ key: 'c', metaKey: true });
+      pressKey({ key: 'v', metaKey: true });
+      showToast = realToast;
+      clipboard = savedClipboard;
+      showToast('duplicated');
+      afterAction();
       return;
     }
 
