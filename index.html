@@ -266,6 +266,36 @@
     body.light-mode #help-hint { color: #bbb; }
   }
 
+  /* Selection boxes are positioned from viewport coordinates. On touch
+     devices the page can get scrolled when the keyboard opens, which
+     shifts absolutely-positioned boxes away from their target. */
+  @media (pointer: coarse) {
+    .selection-box, .multi-select-box, .select-rect { position: fixed; }
+
+    /* Handle touch targets. On a small selection (e.g. one word) the stock
+       44px targets on all 8 handles overlapped, so touching a corner often
+       grabbed an edge handle (which changes box height, not text size).
+       Corners now win, and every target is biased outward so the middle of
+       the selection stays free for dragging. */
+    .selection-handle.nw, .selection-handle.ne,
+    .selection-handle.sw, .selection-handle.se { z-index: 4; }
+    .selection-handle.nw::before, .selection-handle.ne::before,
+    .selection-handle.sw::before, .selection-handle.se::before {
+      width: 44px;
+      height: 44px;
+    }
+    .selection-handle.nw::before { transform: translate(calc(-50% - 10px), calc(-50% - 10px)); }
+    .selection-handle.ne::before { transform: translate(calc(-50% + 10px), calc(-50% - 10px)); }
+    .selection-handle.sw::before { transform: translate(calc(-50% - 10px), calc(-50% + 10px)); }
+    .selection-handle.se::before { transform: translate(calc(-50% + 10px), calc(-50% + 10px)); }
+    .selection-handle.n::before, .selection-handle.s::before { width: 36px; height: 16px; }
+    .selection-handle.e::before, .selection-handle.w::before { width: 16px; height: 36px; }
+    .selection-handle.n::before { transform: translate(-50%, calc(-50% - 4px)); }
+    .selection-handle.s::before { transform: translate(-50%, calc(-50% + 4px)); }
+    .selection-handle.e::before { transform: translate(calc(-50% + 4px), -50%); }
+    .selection-handle.w::before { transform: translate(calc(-50% - 4px), -50%); }
+  }
+
   /* ── Touch long-press menu (touch input only) ──────────────── */
   .touch-menu {
     position: fixed;
@@ -3288,6 +3318,23 @@ document.body.addEventListener('drop', function (e) {
     document.addEventListener('pointermove', blockMove, true);
     if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) {} }
     showMenu();
+    if (block) settleAfterKeyboard();
+  }
+
+  // Pressing a text block can briefly focus it and open the keyboard, which
+  // scrolls the page. Drop focus and put the page back where it was.
+  function settleAfterKeyboard() {
+    function settle() {
+      if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) {
+        document.activeElement.blur();
+      }
+      window.scrollTo(0, 0);
+      repositionBoxes();
+      if (menu.classList.contains('open')) placeMenu();
+    }
+    settle();
+    setTimeout(settle, 120);
+    setTimeout(settle, 400);
   }
 
   // ── Two-finger pinch zoom + pan ──────────────────────────────────
@@ -3481,9 +3528,18 @@ document.body.addEventListener('drop', function (e) {
     }
   });
 
-  window.addEventListener('resize', function () {
+  // Keep the selection box and menu glued to their target when the keyboard
+  // opens/closes and iOS scrolls or resizes the viewport.
+  function followViewport() {
+    repositionBoxes();
     if (menu.classList.contains('open')) placeMenu();
-  });
+  }
+  window.addEventListener('resize', followViewport);
+  window.addEventListener('scroll', followViewport, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', followViewport);
+    window.visualViewport.addEventListener('scroll', followViewport);
+  }
 })();
 </script>
 </body>
